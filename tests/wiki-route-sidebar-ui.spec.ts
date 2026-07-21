@@ -30,6 +30,44 @@ type FileTreePropsLike = {
   onSelectFile?: (path: string) => void;
 };
 
+type MockSidebarPageRow = {
+  path: string;
+  title: string | null;
+  pageType: string | null;
+  backlinkCount: number;
+  sourceCount: number;
+  contentHash: string | null;
+  updatedAt: string;
+};
+
+type MockSidebarSourceRow = {
+  rawPath: string;
+  title: string | null;
+  sourceType: string;
+  url: string | null;
+  status: string;
+  createdAt: string;
+};
+
+type MockSidebarPagination = {
+  page: number;
+  perPage: number;
+  totalItems: number;
+  totalPages: number;
+  hasPreviousPage: boolean;
+  hasNextPage: boolean;
+};
+
+type MockSidebarPagesData = {
+  pages: MockSidebarPageRow[];
+  sources?: MockSidebarSourceRow[];
+  pagination: MockSidebarPagination;
+};
+
+type MockSidebarSourcesData = {
+  sources: MockSidebarSourceRow[];
+};
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -94,6 +132,29 @@ describe("WikiRouteSidebar", () => {
   let pluginDataCalls: Array<{ key: string; params?: Record<string, unknown> }>;
   let pluginActionCalls: Array<{ key: string; params?: unknown }>;
   let spacesRefreshCount: number;
+  let mockSidebarPagesBySpace: Record<string, Record<number, MockSidebarPagesData>>;
+  let mockSidebarSourcesBySpace: Record<string, Record<number, MockSidebarSourcesData>>;
+
+  const normalizePageParam = (value: unknown): number => {
+    if (typeof value === "number" && Number.isFinite(value)) return Math.max(1, Math.floor(value));
+    if (typeof value === "string" && value.trim() !== "") {
+      const parsed = Number(value);
+      if (Number.isFinite(parsed)) return Math.max(1, Math.floor(parsed));
+    }
+    return 1;
+  };
+
+  const readPositiveNumberParam = (value: unknown): number | null => {
+    const numeric = typeof value === "number"
+      ? value
+      : typeof value === "string"
+      ? Number(value)
+      : null;
+    return numeric != null && Number.isFinite(numeric) && numeric > 0 ? Math.floor(numeric) : null;
+  };
+
+  const getSidebarPageCalls = () => pluginDataCalls.filter((entry) => entry.key === "pages");
+  const getSidebarSourceCalls = () => pluginDataCalls.filter((entry) => entry.key === "sources");
 
   beforeEach(() => {
     window.localStorage.clear();
@@ -109,10 +170,121 @@ describe("WikiRouteSidebar", () => {
     pluginDataCalls = [];
     pluginActionCalls = [];
     spacesRefreshCount = 0;
+    const now = new Date().toISOString();
+    mockSidebarPagesBySpace = {
+      default: {
+        1: {
+          pages: [
+            {
+              path: "40_Knowledge/sidebar-navigation.md",
+              title: "Sidebar navigation",
+              pageType: "knowledge",
+              backlinkCount: 0,
+              sourceCount: 0,
+              contentHash: "abc123",
+              updatedAt: now,
+            },
+          ],
+          sources: [],
+          pagination: {
+            page: 1,
+            perPage: 200,
+            totalItems: 1,
+            totalPages: 1,
+            hasPreviousPage: false,
+            hasNextPage: false,
+          },
+        },
+      },
+      engineering: {
+        1: {
+          pages: [],
+          pagination: {
+            page: 1,
+            perPage: 200,
+            totalItems: 0,
+            totalPages: 0,
+            hasPreviousPage: false,
+            hasNextPage: false,
+          },
+        },
+      },
+      "qa-team-lock": {
+        1: {
+          pages: [],
+          pagination: {
+            page: 1,
+            perPage: 200,
+            totalItems: 0,
+            totalPages: 0,
+            hasPreviousPage: false,
+            hasNextPage: false,
+          },
+        },
+      },
+    };
+    mockSidebarSourcesBySpace = {
+      default: {
+        1: {
+          sources: [
+            {
+              rawPath: "10_Sources/captured.md",
+              title: "Captured source",
+              sourceType: "source-md",
+              url: null,
+              status: "indexed",
+              createdAt: now,
+            },
+          ],
+        },
+      },
+      engineering: {
+        1: {
+          sources: [],
+        },
+      },
+      "qa-team-lock": {
+        1: {
+          sources: [],
+        },
+      },
+    };
     (globalThis as BridgeGlobal).__paperclipPluginBridge__ = {
       sdkUi: {
         usePluginData: (key: string, params?: Record<string, unknown>) => {
           pluginDataCalls.push({ key, params });
+          if (key === "pages") {
+            const spaceSlug = typeof params?.spaceSlug === "string" ? params.spaceSlug : "default";
+            const page = normalizePageParam(params?.page);
+            const perPage = readPositiveNumberParam(params?.perPage) ?? 200;
+            return {
+              data: mockSidebarPagesBySpace[spaceSlug]?.[page] ?? {
+                pages: [],
+                sources: [],
+                pagination: {
+                  page,
+                  perPage,
+                  totalItems: 0,
+                  totalPages: 0,
+                  hasPreviousPage: page > 1,
+                  hasNextPage: false,
+                },
+              },
+              loading: false,
+              error: null,
+              refresh: () => undefined,
+            };
+          }
+          if (key === "sources") {
+            const spaceSlug = typeof params?.spaceSlug === "string" ? params.spaceSlug : "default";
+            const page = normalizePageParam(params?.page);
+            return {
+              data: mockSidebarSourcesBySpace[spaceSlug]?.[page] ?? { sources: [] },
+              loading: false,
+              error: null,
+              refresh: () => undefined,
+            };
+          }
           if (key === "spaces") {
             return {
               data: {
@@ -186,26 +358,7 @@ describe("WikiRouteSidebar", () => {
               },
             };
           }
-          if (key !== "pages") return { data: null, loading: false, error: null, refresh: () => undefined };
-          return {
-            data: {
-              pages: [
-                {
-                  path: "40_Knowledge/sidebar-navigation.md",
-                  title: "Sidebar navigation",
-                  pageType: "knowledge",
-                  backlinkCount: 0,
-                  sourceCount: 0,
-                  contentHash: "abc123",
-                  updatedAt: new Date().toISOString(),
-                },
-              ],
-              sources: [],
-            },
-            loading: false,
-            error: null,
-            refresh: () => undefined,
-          };
+          return { data: null, loading: false, error: null, refresh: () => undefined };
         },
         usePluginAction: (key: string) => async (params?: unknown) => {
           pluginActionCalls.push({ key, params });
@@ -317,10 +470,13 @@ describe("WikiRouteSidebar", () => {
 
     expect(container.textContent).toContain("Engineering");
     expect(container.textContent).not.toContain("QA Team Lock");
-    expect(pluginDataCalls).not.toContainEqual({
+    expect(pluginDataCalls).not.toContainEqual(expect.objectContaining({
       key: "pages",
-      params: { companyId: COMPANY_ID, includeRaw: true, spaceSlug: "qa-team-lock" },
-    });
+      params: expect.objectContaining({
+        companyId: COMPANY_ID,
+        spaceSlug: "qa-team-lock",
+      }),
+    }));
   });
 
   it("refreshes and leaves an archived active space after sidebar archive", async () => {
@@ -447,21 +603,123 @@ describe("WikiRouteSidebar", () => {
     expect(tree().dataset.expandedPaths?.split("|")).not.toContain("40_Knowledge");
   });
 
-  it("warms inactive space pages so sidebar space switches have data ready", () => {
+  it("does not request pages for inactive spaces on mount", () => {
     act(() => {
       root.render(createElement(WikiRouteSidebar, {
         context: { companyId: COMPANY_ID, companyPrefix: "PAP" },
       } as never));
     });
 
-    expect(pluginDataCalls).toContainEqual({
-      key: "pages",
-      params: { companyId: COMPANY_ID, includeRaw: true, spaceSlug: "engineering" },
+    const pageCalls = getSidebarPageCalls();
+    const firstPageRequest = pageCalls[0];
+    expect(pageCalls).toHaveLength(1);
+    expect(pageCalls.every((call) => call.params?.spaceSlug !== "engineering")).toBe(true);
+    expect(firstPageRequest).toEqual(expect.objectContaining({
+      params: expect.objectContaining({
+        companyId: COMPANY_ID,
+      }),
+    }));
+    expect(firstPageRequest?.params).not.toHaveProperty("includeRaw");
+    expect(readPositiveNumberParam(firstPageRequest?.params?.page)).toBe(1);
+    expect(readPositiveNumberParam(firstPageRequest?.params?.perPage)).toBeGreaterThan(0);
+  });
+
+  it("passes page/perPage for the active page consumer and bounds the source request", () => {
+    act(() => {
+      root.render(createElement(WikiRouteSidebar, {
+        context: { companyId: COMPANY_ID, companyPrefix: "PAP" },
+      } as never));
     });
-    expect(pluginDataCalls).toContainEqual({
-      key: "page-content",
-      params: { companyId: COMPANY_ID, path: "40_Knowledge/sidebar-navigation.md", spaceSlug: "engineering" },
+
+    const pagesRequest = getSidebarPageCalls().at(0);
+    const sourceRequest = getSidebarSourceCalls().at(0);
+    const activePage = readPositiveNumberParam(pagesRequest?.params?.page);
+    const activePerPage = readPositiveNumberParam(pagesRequest?.params?.perPage);
+
+    expect(pagesRequest).toEqual(expect.objectContaining({
+      params: expect.objectContaining({
+        companyId: COMPANY_ID,
+      }),
+    }));
+    expect(pagesRequest?.params).not.toHaveProperty("includeRaw");
+    expect(activePage).toBe(1);
+    expect(activePerPage).toBeGreaterThan(0);
+    expect(sourceRequest).toEqual(expect.objectContaining({
+      params: expect.objectContaining({
+        companyId: COMPANY_ID,
+      }),
+    }));
+    expect(readPositiveNumberParam(sourceRequest?.params?.limit)).toBe(activePerPage);
+    expect(sourceRequest?.params).not.toHaveProperty("page");
+    expect(sourceRequest?.params).not.toHaveProperty("perPage");
+  });
+
+  it("loads source rows through the source endpoint", () => {
+    act(() => {
+      root.render(createElement(WikiRouteSidebar, {
+        context: { companyId: COMPANY_ID, companyPrefix: "PAP" },
+      } as never));
     });
+
+    expect(getSidebarSourceCalls().length).toBeGreaterThan(0);
+  });
+
+  it("follows returned next-page loading and only fetches next page on load-more", () => {
+    mockSidebarPagesBySpace.default[1] = {
+      ...mockSidebarPagesBySpace.default[1],
+      pagination: {
+        page: 1,
+        perPage: 200,
+        totalItems: 2,
+        totalPages: 2,
+        hasPreviousPage: false,
+        hasNextPage: true,
+      },
+    };
+    mockSidebarPagesBySpace.default[2] = {
+      pages: [
+        {
+          path: "40_Knowledge/further-pages.md",
+          title: "Further pages",
+          pageType: "knowledge",
+          backlinkCount: 0,
+          sourceCount: 0,
+          contentHash: "def456",
+          updatedAt: new Date().toISOString(),
+        },
+      ],
+      pagination: {
+        page: 2,
+        perPage: 200,
+        totalItems: 2,
+        totalPages: 2,
+        hasPreviousPage: true,
+        hasNextPage: false,
+      },
+    };
+
+    act(() => {
+      root.render(createElement(WikiRouteSidebar, {
+        context: { companyId: COMPANY_ID, companyPrefix: "PAP" },
+      } as never));
+    });
+
+    const initialPageCalls = getSidebarPageCalls();
+    expect(initialPageCalls).toHaveLength(1);
+    expect(readPositiveNumberParam(initialPageCalls[0].params?.page)).toBe(1);
+
+    const loadMoreButton = Array.from(container.querySelectorAll("button"))
+      .find((button) => button.textContent?.toLowerCase().includes("load more"));
+    expect(loadMoreButton).not.toBeNull();
+
+    act(() => {
+      loadMoreButton?.click();
+    });
+
+    const postLoadMorePageCalls = getSidebarPageCalls();
+    expect(postLoadMorePageCalls).toHaveLength(2);
+    expect(readPositiveNumberParam(postLoadMorePageCalls[1].params?.page)).toBe(2);
+    expect(postLoadMorePageCalls.some((entry) => readPositiveNumberParam(entry.params?.page) === 3)).toBe(false);
   });
 });
 

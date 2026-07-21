@@ -74,7 +74,7 @@ const PLUGIN_ID = "paperclipai.plugin-llm-wiki";
 const WIKI_SIDEBAR_NAV_STATE_KEY = "paperclipWikiSidebarTreePath";
 const ROUTE_SIDEBAR_EXPANDED_STORAGE_PREFIX = `${PLUGIN_ID}:route-sidebar-expanded:v3`;
 const WIKI_TOC_STICKY_TOP = 88;
-const WIKI_SPACE_PREFETCH_LIMIT = 8;
+const WIKI_PAGES_PER_PAGE = 200;
 const CAPTURE_DESTINATION = "10_Sources/Incoming";
 const LIFECYCLE_ROOTS = [
   "10_Sources",
@@ -341,6 +341,18 @@ type WikiSourceRow = {
 
 type PagesData = {
   pages: WikiPageRow[];
+  sources: WikiSourceRow[];
+  pagination: {
+    page: number;
+    perPage: number;
+    totalItems: number;
+    totalPages: number;
+    hasPreviousPage: boolean;
+    hasNextPage: boolean;
+  };
+};
+
+type SourcesData = {
   sources: WikiSourceRow[];
 };
 
@@ -779,15 +791,33 @@ function useSettings(companyId: string | null) {
   return usePluginData<SettingsData>("settings", params);
 }
 
-function usePages(companyId: string | null, opts: { includeRaw?: boolean; spaceSlug?: string | null } = {}) {
+function usePages(companyId: string | null, opts: { page?: number; perPage?: number; spaceSlug?: string | null } = {}) {
   const params = useMemo(() => {
     if (!companyId) return undefined;
-    const next: Record<string, unknown> = { companyId, includeRaw: opts.includeRaw ?? true };
+    const next: Record<string, unknown> = {
+      companyId,
+      page: opts.page ?? 1,
+      perPage: opts.perPage ?? WIKI_PAGES_PER_PAGE,
+    };
     if (opts.spaceSlug && opts.spaceSlug !== DEFAULT_SPACE_SLUG) next.spaceSlug = opts.spaceSlug;
     else if (opts.spaceSlug === DEFAULT_SPACE_SLUG) next.spaceSlug = DEFAULT_SPACE_SLUG;
     return next;
-  }, [companyId, opts.includeRaw, opts.spaceSlug]);
+  }, [companyId, opts.page, opts.perPage, opts.spaceSlug]);
   return usePluginData<PagesData>("pages", params);
+}
+
+function useSources(companyId: string | null, opts: { limit?: number; spaceSlug?: string | null } = {}) {
+  const params = useMemo(() => {
+    if (!companyId) return undefined;
+    const next: Record<string, unknown> = {
+      companyId,
+      limit: opts.limit ?? WIKI_PAGES_PER_PAGE,
+    };
+    if (opts.spaceSlug && opts.spaceSlug !== DEFAULT_SPACE_SLUG) next.spaceSlug = opts.spaceSlug;
+    else if (opts.spaceSlug === DEFAULT_SPACE_SLUG) next.spaceSlug = DEFAULT_SPACE_SLUG;
+    return next;
+  }, [companyId, opts.limit, opts.spaceSlug]);
+  return usePluginData<SourcesData>("sources", params);
 }
 
 function useSpaces(companyId: string | null) {
@@ -1581,10 +1611,13 @@ function treePathFromRouteSegments(segments: string[]): string | null {
   return routePath || null;
 }
 
-function firstSelectableTreePath(data: PagesData | null | undefined): string | null {
-  const firstPage = data?.pages[0] ?? null;
+function firstSelectableTreePath(
+  pagesData: PagesData | null | undefined,
+  sourcesData?: SourcesData | null,
+): string | null {
+  const firstPage = pagesData?.pages[0] ?? null;
   if (firstPage) return firstPage.path;
-  const firstSource = data?.sources[0] ?? null;
+  const firstSource = sourcesData?.sources[0] ?? null;
   if (firstSource) return firstSource.rawPath;
   return null;
 }
@@ -2412,16 +2445,10 @@ function spaceTreeKey(spaceSlug: string, path: string): string {
   return `${spaceSlug}::${path}`;
 }
 
-function SpacePageContentWarmup({ companyId, path, spaceSlug }: { companyId: string | null; path: string; spaceSlug: string }) {
-  usePageContent(companyId, path, spaceSlug);
-  return null;
-}
-
-function SpacePagesWarmup({ companyId, spaceSlug }: { companyId: string | null; spaceSlug: string }) {
-  const pages = usePages(companyId, { includeRaw: true, spaceSlug });
-  const selectedTreePath = firstSelectableTreePath(pages.data);
-  const selected = contentPathFromTreePath(selectedTreePath);
-  return selected ? <SpacePageContentWarmup companyId={companyId} path={selected} spaceSlug={spaceSlug} /> : null;
+function mergeWikiPageRows(current: WikiPageRow[], incoming: WikiPageRow[]): WikiPageRow[] {
+  const byPath = new Map(current.map((page) => [page.path, page]));
+  for (const page of incoming) byPath.set(page.path, page);
+  return Array.from(byPath.values()).sort((a, b) => a.path.localeCompare(b.path));
 }
 
 export function WikiRouteSidebar({ context }: PluginRouteSidebarProps) {
@@ -2436,16 +2463,34 @@ export function WikiRouteSidebar({ context }: PluginRouteSidebarProps) {
     if (list.length === 0) return list;
     return activeWikiSpaces(list).sort(compareSpaces);
   }, [spacesQuery.data]);
-  const pages = usePages(context.companyId, { includeRaw: true, spaceSlug: activeSpaceSlug });
+  const [pageRequest, setPageRequest] = useState({ spaceSlug: activeSpaceSlug, page: 1 });
+  const requestedPage = pageRequest.spaceSlug === activeSpaceSlug ? pageRequest.page : 1;
+  const pages = usePages(context.companyId, {
+    page: requestedPage,
+    perPage: WIKI_PAGES_PER_PAGE,
+    spaceSlug: activeSpaceSlug,
+  });
+  const sources = useSources(context.companyId, {
+    limit: WIKI_PAGES_PER_PAGE,
+    spaceSlug: activeSpaceSlug,
+  });
+  const [loadedPageState, setLoadedPageState] = useState<{ spaceSlug: string; pages: WikiPageRow[] }>({
+    spaceSlug: activeSpaceSlug,
+    pages: [],
+  });
+  const loadedPages = useMemo(() => {
+    const previous = loadedPageState.spaceSlug === activeSpaceSlug ? loadedPageState.pages : [];
+    const data = pages.data;
+    if (!data || pages.loading) return previous;
+    const responsePage = data.pagination?.page ?? 1;
+    if (responsePage !== requestedPage) return previous;
+    return responsePage === 1 ? data.pages : mergeWikiPageRows(previous, data.pages);
+  }, [activeSpaceSlug, loadedPageState, pages.data, pages.loading, requestedPage]);
+
   const activeSpaceNodes = useMemo(
-    () => buildBrowseTree(pages.data?.pages ?? [], pages.data?.sources ?? []),
-    [pages.data],
+    () => buildBrowseTree(loadedPages, sources.data?.sources ?? []),
+    [loadedPages, sources.data],
   );
-  const warmupSpaces = useMemo(() => {
-    const active = spaces.find((space) => space.slug === activeSpaceSlug);
-    const rest = spaces.filter((space) => space.slug !== activeSpaceSlug);
-    return (active ? [active, ...rest] : rest).slice(0, WIKI_SPACE_PREFETCH_LIMIT);
-  }, [spaces, activeSpaceSlug]);
   const storageKey = useMemo(() => routeSidebarExpandedStorageKey(context.companyId), [context.companyId]);
   const [expandedRaw, setExpandedRaw] = useState<Set<string>>(() => readRouteSidebarExpandedPaths(storageKey));
   const [selectedTreePath, setSelectedTreePath] = useState<string | null>(null);
@@ -2530,6 +2575,17 @@ export function WikiRouteSidebar({ context }: PluginRouteSidebarProps) {
     });
   };
 
+  const loadMorePages = () => {
+    const pagination = pages.data?.pagination;
+    if (!pagination?.hasNextPage) return;
+    setLoadedPageState({ spaceSlug: activeSpaceSlug, pages: loadedPages });
+    setPageRequest((current) => {
+      const currentPage = current.spaceSlug === activeSpaceSlug ? current.page : 1;
+      if (currentPage !== pagination.page) return current;
+      return { spaceSlug: activeSpaceSlug, page: pagination.page + 1 };
+    });
+  };
+
   const renderToolLink = ({ key, label, Icon }: (typeof SECTIONS)[number]) => {
     const isLegacyLintSettingsActive = key === "settings" && activeSection === "lint";
     const isActive = key === activeSection || isLegacyLintSettingsActive;
@@ -2558,9 +2614,6 @@ export function WikiRouteSidebar({ context }: PluginRouteSidebarProps) {
 
   return (
     <aside className="w-full h-full min-h-0 border-r border-border bg-background flex flex-col">
-      {warmupSpaces.map((space) => (
-        <SpacePagesWarmup key={space.slug} companyId={context.companyId} spaceSlug={space.slug} />
-      ))}
       <div className="flex flex-col gap-1 px-3 py-3 shrink-0">
         <a
           {...hostNavigation.linkProps("/dashboard")}
@@ -2671,11 +2724,31 @@ export function WikiRouteSidebar({ context }: PluginRouteSidebarProps) {
                       }}
                       onToggleDir={handleToggleDir}
                       wrapLabels={false}
-                      loading={pages.loading}
-                      error={pages.error ? { message: pages.error.message } : null}
+                      loading={(pages.loading && loadedPages.length === 0) || sources.loading}
+                      error={pages.error
+                        ? { message: pages.error.message }
+                        : sources.error
+                          ? { message: sources.error.message }
+                          : null}
                       empty={{ title: "No pages yet", description: "Add content to populate this space." }}
                       ariaLabel={`Wiki pages in ${space.displayName}`}
                     />
+                    {pages.data?.pagination?.hasNextPage ? (
+                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, padding: "6px 4px 0" }}>
+                        <Tiny>
+                          {loadedPages.length.toLocaleString()} of {pages.data.pagination.totalItems.toLocaleString()} pages
+                        </Tiny>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={loadMorePages}
+                          loading={pages.loading}
+                          disabled={pages.data.pagination.page !== requestedPage}
+                        >
+                          Load more
+                        </Button>
+                      </div>
+                    ) : null}
                   </div>
                 ) : null}
               </div>
@@ -3198,17 +3271,26 @@ function expandedAncestors(path: string | null): string[] {
 function BrowseTab({ context }: { context: { companyId: string | null } }) {
   const { pathname, search } = useHostLocation();
   const activeSpaceSlug = useMemo(() => readActiveSpaceSlugFromLocation(pathname), [pathname]);
-  const pages = usePages(context.companyId, { includeRaw: true, spaceSlug: activeSpaceSlug });
+  const pages = usePages(context.companyId, {
+    page: 1,
+    perPage: WIKI_PAGES_PER_PAGE,
+    spaceSlug: activeSpaceSlug,
+  });
+  const sources = useSources(context.companyId, {
+    limit: WIKI_PAGES_PER_PAGE,
+    spaceSlug: activeSpaceSlug,
+  });
   const isMobile = useIsMobileLayout();
-  const selectedTreePath = readSelectedTreePathFromLocation(pathname, search) ?? firstSelectableTreePath(pages.data);
+  const selectedTreePath = readSelectedTreePathFromLocation(pathname, search) ?? firstSelectableTreePath(pages.data, sources.data);
   const selected = contentPathFromTreePath(selectedTreePath);
+  const listError = pages.error ?? sources.error;
 
   return (
     <div style={{ flex: 1, minWidth: 0, overflow: isMobile ? "visible" : "auto" }}>
-      {pages.loading && !selected ? (
+      {(pages.loading || sources.loading) && !selected ? (
         <div style={{ padding: isMobile ? 16 : 28, color: tokens.muted, fontSize: 13 }}>Loading pages…</div>
-      ) : pages.error && !selected ? (
-        <div style={{ padding: isMobile ? 16 : 28 }}><Callout tone="danger">Failed to load pages: {pages.error.message}</Callout></div>
+      ) : listError && !selected ? (
+        <div style={{ padding: isMobile ? 16 : 28 }}><Callout tone="danger">Failed to load pages: {listError.message}</Callout></div>
       ) : (
         <PageDetail context={context} path={selected} spaceSlug={activeSpaceSlug} />
       )}
