@@ -5,6 +5,11 @@ import { createRoot, type Root } from "react-dom/client";
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WikiPage, WikiRouteSidebar } from "../src/ui/index.js";
+import type {
+  WikiPageListResult,
+  WikiPageRow,
+  WikiSourceRow,
+} from "../src/wiki/core.js";
 
 const COMPANY_ID = "11111111-1111-4111-8111-111111111111";
 const EXPANDED_STORAGE_KEY = `paperclipai.plugin-llm-wiki:route-sidebar-expanded:v3:${COMPANY_ID}`;
@@ -30,42 +35,10 @@ type FileTreePropsLike = {
   onSelectFile?: (path: string) => void;
 };
 
-type MockSidebarPageRow = {
-  path: string;
-  title: string | null;
-  pageType: string | null;
-  backlinkCount: number;
-  sourceCount: number;
-  contentHash: string | null;
-  updatedAt: string;
-};
-
-type MockSidebarSourceRow = {
-  rawPath: string;
-  title: string | null;
-  sourceType: string;
-  url: string | null;
-  status: string;
-  createdAt: string;
-};
-
-type MockSidebarPagination = {
-  page: number;
-  perPage: number;
-  totalItems: number;
-  totalPages: number;
-  hasPreviousPage: boolean;
-  hasNextPage: boolean;
-};
-
-type MockSidebarPagesData = {
-  pages: MockSidebarPageRow[];
-  sources?: MockSidebarSourceRow[];
-  pagination: MockSidebarPagination;
-};
+type MockSidebarPagesData = WikiPageListResult;
 
 type MockSidebarSourcesData = {
-  sources: MockSidebarSourceRow[];
+  sources: WikiSourceRow[];
 };
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -199,6 +172,7 @@ describe("WikiRouteSidebar", () => {
       engineering: {
         1: {
           pages: [],
+          sources: [],
           pagination: {
             page: 1,
             perPage: 200,
@@ -212,6 +186,7 @@ describe("WikiRouteSidebar", () => {
       "qa-team-lock": {
         1: {
           pages: [],
+          sources: [],
           pagination: {
             page: 1,
             perPage: 200,
@@ -686,8 +661,9 @@ describe("WikiRouteSidebar", () => {
           sourceCount: 0,
           contentHash: "def456",
           updatedAt: new Date().toISOString(),
-        },
+        } satisfies WikiPageRow,
       ],
+      sources: [],
       pagination: {
         page: 2,
         perPage: 200,

@@ -4543,6 +4543,7 @@ export async function registerWikiTools(ctx: PluginContext) {
       wikiId,
       spaceSlug,
       pageType: stringField(input.pageType),
+      includeRaw: input.includeRaw === true || input.includeRaw === "true",
       page: typeof input.page === "number" ? input.page : null,
       perPage: typeof input.perPage === "number" ? input.perPage : null,
       limit: typeof input.limit === "number" ? input.limit : null,

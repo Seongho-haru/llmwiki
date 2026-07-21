@@ -471,6 +471,10 @@ const manifest: PaperclipPluginManifestV1 = {
             description: "Page size. Defaults to 200 and is capped at 500."
           },
           pageType: { type: "string" },
+          includeRaw: {
+            type: "boolean",
+            description: "Include compatibility source rows alongside the page result."
+          },
           limit: {
             type: "number",
             description: "Deprecated page-size input retained for compatibility. Ignored when perPage is provided.",

@@ -20,6 +20,7 @@ import {
   type PluginSidebarProps,
 } from "@paperclipai/plugin-sdk/ui";
 import { useCallback, useEffect, useMemo, useRef, useState, type AnchorHTMLAttributes, type CSSProperties, type ReactElement, type ReactNode } from "react";
+import type { WikiPageListResult, WikiPageRow, WikiSourceRow } from "../wiki/core.js";
 import { readIngestOperationIssueId, uploadIssueAttachmentFile } from "./issue-attachments.js";
 
 // ---------------------------------------------------------------------------
@@ -320,37 +321,7 @@ type WikiSpaceWithFolderStatus = WikiSpace & {
 
 const DEFAULT_SPACE_SLUG = "default";
 
-type WikiPageRow = {
-  path: string;
-  title: string | null;
-  pageType: string | null;
-  backlinkCount: number;
-  sourceCount: number;
-  contentHash: string | null;
-  updatedAt: string;
-};
-
-type WikiSourceRow = {
-  rawPath: string;
-  title: string | null;
-  sourceType: string;
-  url: string | null;
-  status: string;
-  createdAt: string;
-};
-
-type PagesData = {
-  pages: WikiPageRow[];
-  sources: WikiSourceRow[];
-  pagination: {
-    page: number;
-    perPage: number;
-    totalItems: number;
-    totalPages: number;
-    hasPreviousPage: boolean;
-    hasNextPage: boolean;
-  };
-};
+type PagesData = WikiPageListResult;
 
 type SourcesData = {
   sources: WikiSourceRow[];

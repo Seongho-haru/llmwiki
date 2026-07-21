@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { createTestHarness } from "@paperclipai/plugin-sdk/testing";
 import manifest from "../src/manifest.js";
 import plugin from "../src/worker.js";
-import { listPages } from "../src/wiki/core.js";
+import { listPages, type WikiPageListResult } from "../src/wiki/core.js";
 
 const COMPANY_ID = "11111111-1111-4111-8111-111111111111";
 const FIXED_TIME = "2026-01-01T00:00:00.000Z";
@@ -120,34 +120,6 @@ function setupHarness(options: {
     listCalls,
   };
 }
-
-type PageListPayload = {
-  pages: Array<{
-    path: string;
-    title: string | null;
-    pageType: string | null;
-    backlinkCount: number;
-    sourceCount: number;
-    contentHash: string | null;
-    updatedAt: string;
-  }>;
-  sources: Array<{
-    rawPath: string;
-    title: string | null;
-    sourceType: string;
-    url: string | null;
-    status: string;
-    createdAt: string;
-  }>;
-  pagination: {
-    page: number;
-    perPage: number;
-    totalItems: number;
-    totalPages: number;
-    hasPreviousPage: boolean;
-    hasNextPage: boolean;
-  };
-};
 
 type BacklinkPayload = {
   backlinks: Array<{ path: string; title: string | null }>;
@@ -271,7 +243,7 @@ describe("wiki pages performance", () => {
     });
     await plugin.definition.setup(harness.ctx);
 
-    const result = await harness.getData<PageListPayload>("pages", {
+    const result = await harness.getData<WikiPageListResult>("pages", {
       companyId: COMPANY_ID,
       limit: 10,
     });
@@ -292,7 +264,7 @@ describe("wiki pages performance", () => {
     const { harness, readTextCalls } = setupHarness({ localPages });
     await plugin.definition.setup(harness.ctx);
 
-    const result = await harness.getData<PageListPayload>("pages", {
+    const result = await harness.getData<WikiPageListResult>("pages", {
       companyId: COMPANY_ID,
       limit: 100,
     });
@@ -308,8 +280,8 @@ describe("wiki pages performance", () => {
     await plugin.definition.setup(harness.ctx);
 
     const [first, second] = await Promise.all([
-      harness.getData<PageListPayload>("pages", { companyId: COMPANY_ID, limit: 120 }),
-      harness.getData<PageListPayload>("pages", { companyId: COMPANY_ID, limit: 120 }),
+      harness.getData<WikiPageListResult>("pages", { companyId: COMPANY_ID, limit: 120 }),
+      harness.getData<WikiPageListResult>("pages", { companyId: COMPANY_ID, limit: 120 }),
     ]);
 
     expect(first.pages).toEqual(second.pages);
@@ -321,13 +293,13 @@ describe("wiki pages performance", () => {
     const { harness, readTextCalls } = setupHarness({ localPages });
     await plugin.definition.setup(harness.ctx);
 
-    await harness.getData<PageListPayload>("pages", {
+    await harness.getData<WikiPageListResult>("pages", {
       companyId: COMPANY_ID,
       limit: 80,
     });
     const firstRunReads = readTextCalls.length;
 
-    await harness.getData<PageListPayload>("pages", {
+    await harness.getData<WikiPageListResult>("pages", {
       companyId: COMPANY_ID,
       limit: 80,
     });
@@ -342,11 +314,11 @@ describe("wiki pages performance", () => {
     const { harness, readTextCalls } = setupHarness({ localPages });
     await plugin.definition.setup(harness.ctx);
 
-    const before = await harness.getData<PageListPayload>("pages", {
+    const before = await harness.getData<WikiPageListResult>("pages", {
       companyId: COMPANY_ID,
     });
     localPages.set(path, "# After metadata refresh\n");
-    const after = await harness.getData<PageListPayload>("pages", {
+    const after = await harness.getData<WikiPageListResult>("pages", {
       companyId: COMPANY_ID,
     });
 
@@ -390,7 +362,7 @@ describe("wiki pages performance", () => {
     const { harness, readTextCalls } = setupHarness({ localPages });
     await plugin.definition.setup(harness.ctx);
 
-    const result = await harness.getData<PageListPayload>("pages", {
+    const result = await harness.getData<WikiPageListResult>("pages", {
       companyId: COMPANY_ID,
     });
 
@@ -407,7 +379,7 @@ describe("wiki pages performance", () => {
     const { harness, readTextCalls } = setupHarness({ localPages });
     await plugin.definition.setup(harness.ctx);
 
-    const result = await harness.getData<PageListPayload>("pages", {
+    const result = await harness.getData<WikiPageListResult>("pages", {
       companyId: COMPANY_ID,
     });
 
@@ -426,7 +398,7 @@ describe("wiki pages performance", () => {
     const { harness } = setupHarness({ indexedRows, localPages });
     await plugin.definition.setup(harness.ctx);
 
-    const result = await harness.getData<PageListPayload>("pages", {
+    const result = await harness.getData<WikiPageListResult>("pages", {
       companyId: COMPANY_ID,
       pageType: "does-not-exist",
       limit: 20,

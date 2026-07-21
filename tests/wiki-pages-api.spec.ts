@@ -2,29 +2,19 @@ import { describe, expect, it } from "vitest";
 import { createTestHarness } from "@paperclipai/plugin-sdk/testing";
 import manifest from "../src/manifest.js";
 import plugin from "../src/worker.js";
+import type {
+  WikiPageListInput,
+  WikiPageListResult,
+  WikiPagePagination,
+} from "../src/wiki/core.js";
 
 const COMPANY_ID = "11111111-1111-4111-8111-111111111111";
 const WIKI_ID = "default";
 const SPACE_SLUG = "default";
 
-type PaginationMetadata = {
-  page: number;
-  perPage: number;
-  totalItems: number;
-  totalPages: number;
-  hasPreviousPage: boolean;
-  hasNextPage: boolean;
-};
-
-type PageListResult = {
-  pages: Array<{ path: string; title: string | null }>;
-  sources: Array<unknown>;
-  pagination: PaginationMetadata;
-};
-
 type ToolPageListResult = {
   content?: string;
-  data?: PageListResult;
+  data?: WikiPageListResult;
 };
 
 const pageRows = [
@@ -77,7 +67,10 @@ const pageRows = [
 
 function mockListPagesDb(harness: ReturnType<typeof createTestHarness>) {
   const modifiedAt = "2026-01-01T00:00:00.000Z";
-  const files = new Map(pageRows.map((row) => [row.path, `# ${row.title}\n`]));
+  const files = new Map([
+    ...pageRows.map((row) => [row.path, `# ${row.title}\n`] as const),
+    ["10_Sources/raw.md", "# Raw source\n"] as const,
+  ]);
   harness.ctx.localFolders.readText = async (_companyId, _folderKey, relativePath) => {
     const contents = files.get(relativePath);
     if (contents == null) throw new Error(`missing ${relativePath}`);
@@ -110,20 +103,20 @@ function mockListPagesDb(harness: ReturnType<typeof createTestHarness>) {
   };
 }
 
-function extractPagination(value: unknown): PaginationMetadata | undefined {
+function extractPagination(value: unknown): WikiPagePagination | undefined {
   if (typeof value !== "object" || value === null) return undefined;
   const asRecord = value as { data?: { pagination?: unknown }; pagination?: unknown };
   if (typeof asRecord.data?.pagination === "object" && asRecord.data.pagination != null) {
-    return asRecord.data.pagination as PaginationMetadata;
+    return asRecord.data.pagination as WikiPagePagination;
   }
   if (typeof asRecord.pagination === "object" && asRecord.pagination != null) {
-    return asRecord.pagination as PaginationMetadata;
+    return asRecord.pagination as WikiPagePagination;
   }
   return undefined;
 }
 
 describe("wiki pages API contract", () => {
-  it("declares the flat pagination fields and deprecated limit in the tool schema", () => {
+  it("declares the flat page-list inputs in the tool schema", () => {
     const parametersSchema = manifest.tools?.find((tool) => tool.name === "wiki_list_pages")?.parametersSchema as {
       properties?: Record<string, unknown>;
     } | undefined;
@@ -132,24 +125,29 @@ describe("wiki pages API contract", () => {
       page: { type: "number" },
       perPage: { type: "number" },
       pageType: { type: "string" },
+      includeRaw: { type: "boolean" },
       limit: { type: "number", deprecated: true },
     });
   });
 
-  it("forwards page, perPage, and pageType through pages data and tool handlers", async () => {
+  it("forwards page, perPage, pageType, and includeRaw through pages data and tool handlers", async () => {
     const harness = createTestHarness({ manifest });
     mockListPagesDb(harness);
     await plugin.definition.setup(harness.ctx);
 
-    const workerResult = await harness.getData<PageListResult>("pages", {
+    const input = {
       companyId: COMPANY_ID,
       wikiId: WIKI_ID,
       spaceSlug: SPACE_SLUG,
       page: 2,
       perPage: 2,
       pageType: "concept",
-    });
+      includeRaw: true,
+      limit: 10,
+    } satisfies WikiPageListInput;
+    const workerResult = await harness.getData<WikiPageListResult>("pages", input);
     expect(workerResult.pages.map((page) => page.path)).toEqual(["40_Knowledge/concept-gamma.md"]);
+    expect(workerResult.sources.map((source) => source.rawPath)).toEqual(["10_Sources/raw.md"]);
     expect(workerResult.pagination).toEqual({
       page: 2,
       perPage: 2,
@@ -159,16 +157,10 @@ describe("wiki pages API contract", () => {
       hasNextPage: false,
     });
 
-    const toolResult = await harness.executeTool<ToolPageListResult>("wiki_list_pages", {
-      companyId: COMPANY_ID,
-      wikiId: WIKI_ID,
-      spaceSlug: SPACE_SLUG,
-      page: 2,
-      perPage: 2,
-      pageType: "concept",
-    });
+    const toolResult = await harness.executeTool<ToolPageListResult>("wiki_list_pages", input);
     expect(toolResult.content).toBe("40_Knowledge/concept-gamma.md - Concept Gamma");
     expect(toolResult.data?.pages.map((page) => page.path)).toEqual(["40_Knowledge/concept-gamma.md"]);
+    expect(toolResult.data?.sources.map((source) => source.rawPath)).toEqual(["10_Sources/raw.md"]);
     expect(toolResult.data?.pagination).toEqual(workerResult.pagination);
   });
 
@@ -177,7 +169,7 @@ describe("wiki pages API contract", () => {
     mockListPagesDb(harness);
     await plugin.definition.setup(harness.ctx);
 
-    const workerResult = await harness.getData<PageListResult>("pages", {
+    const workerResult = await harness.getData<WikiPageListResult>("pages", {
       companyId: COMPANY_ID,
       wikiId: WIKI_ID,
       spaceSlug: SPACE_SLUG,
@@ -204,13 +196,20 @@ describe("wiki pages API contract", () => {
     mockListPagesDb(harness);
     await plugin.definition.setup(harness.ctx);
 
-    const workerResult = await harness.getData<PageListResult>("pages", {
+    const workerResult = await harness.getData<WikiPageListResult>("pages", {
       companyId: COMPANY_ID,
       wikiId: WIKI_ID,
       spaceSlug: SPACE_SLUG,
       limit: 7,
     });
-    expect(workerResult.pagination).toMatchObject({ page: 1, perPage: 7, totalItems: 5, totalPages: 1 });
+    expect(workerResult.pagination).toEqual({
+      page: 1,
+      perPage: 7,
+      totalItems: 5,
+      totalPages: 1,
+      hasPreviousPage: false,
+      hasNextPage: false,
+    });
 
     const toolResult = await harness.executeTool<ToolPageListResult>("wiki_list_pages", {
       companyId: COMPANY_ID,
@@ -218,7 +217,14 @@ describe("wiki pages API contract", () => {
       spaceSlug: SPACE_SLUG,
       limit: 9,
     });
-    expect(extractPagination(toolResult)).toMatchObject({ page: 1, perPage: 9, totalItems: 5, totalPages: 1 });
+    expect(extractPagination(toolResult)).toEqual({
+      page: 1,
+      perPage: 9,
+      totalItems: 5,
+      totalPages: 1,
+      hasPreviousPage: false,
+      hasNextPage: false,
+    });
   });
 
   it("lets perPage take precedence over deprecated `limit` for worker and tool pagination", async () => {
@@ -226,7 +232,7 @@ describe("wiki pages API contract", () => {
     mockListPagesDb(harness);
     await plugin.definition.setup(harness.ctx);
 
-    const workerResult = await harness.getData<PageListResult>("pages", {
+    const workerResult = await harness.getData<WikiPageListResult>("pages", {
       companyId: COMPANY_ID,
       wikiId: WIKI_ID,
       spaceSlug: SPACE_SLUG,
@@ -235,7 +241,14 @@ describe("wiki pages API contract", () => {
       limit: 10,
     });
     expect(workerResult.pages.map((page) => page.path)).toEqual(["90_Index/index-main.md"]);
-    expect(workerResult.pagination).toMatchObject({ page: 3, perPage: 2, totalItems: 5, totalPages: 3 });
+    expect(workerResult.pagination).toEqual({
+      page: 3,
+      perPage: 2,
+      totalItems: 5,
+      totalPages: 3,
+      hasPreviousPage: true,
+      hasNextPage: false,
+    });
 
     const toolResult = await harness.executeTool<ToolPageListResult>("wiki_list_pages", {
       companyId: COMPANY_ID,
@@ -254,7 +267,7 @@ describe("wiki pages API contract", () => {
     mockListPagesDb(harness);
     await plugin.definition.setup(harness.ctx);
 
-    const workerResult = await harness.getData<PageListResult>("pages", {
+    const workerResult = await harness.getData<WikiPageListResult>("pages", {
       companyId: COMPANY_ID,
       wikiId: WIKI_ID,
       spaceSlug: SPACE_SLUG,
