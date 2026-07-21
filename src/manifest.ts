@@ -81,7 +81,7 @@ Target space: default (slug: default). Paperclip-derived indexing currently writ
 const manifest: PaperclipPluginManifestV1 = {
   id: PLUGIN_ID,
   apiVersion: 1,
-  version: "0.1.0",
+  version: "0.1.3-rc.0",
   displayName: "LLM Wiki",
   description: "Native LLM Wiki v2 Obsidian vault integration for source capture, lifecycle-aware knowledge maintenance, query, lint, and MOC workflows.",
   author: "Paperclip",

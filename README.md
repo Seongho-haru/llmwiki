@@ -95,9 +95,9 @@ Routine execution uses the same issue/comment path. Native v2 workflows do not e
 From the repository root:
 
 ```bash
-pnpm --filter @paperclipai/plugin-llm-wiki typecheck
-pnpm --filter @paperclipai/plugin-llm-wiki test
-pnpm --filter @paperclipai/plugin-llm-wiki build
+pnpm --filter plugin-llm-wiki typecheck
+pnpm --filter plugin-llm-wiki test
+pnpm --filter plugin-llm-wiki build
 ```
 
 After changing manifest-loaded assets such as skills, agent instructions, or templates, rebuild before re-enabling a local plugin install. The ignored package-local `dist/` directory is what Paperclip loads at runtime.
