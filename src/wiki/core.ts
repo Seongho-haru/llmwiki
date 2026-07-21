@@ -671,7 +671,7 @@ async function resolvePaperclipDistillationLimits(
 ): Promise<PaperclipDistillationLimits> {
   assertRequestedCharacterLimit("maxCharacters", input.maxCharacters, DEFAULT_MAX_PAPERCLIP_CURSOR_WINDOW_CHARS);
   assertRequestedCharacterLimit("maxCharactersPerSource", input.maxCharactersPerSource, DEFAULT_MAX_PAPERCLIP_ISSUE_SOURCE_CHARS);
-  const config = await ctx.config.get(input.companyId) as Record<string, unknown>;
+  const config = await ctx.config.get() as Record<string, unknown>;
   const maxCharactersPerSource = Math.min(
     normalizeBundleLimit(input.maxCharactersPerSource, DEFAULT_MAX_PAPERCLIP_ISSUE_SOURCE_CHARS),
     normalizeBundleLimit(config.maxPaperclipIssueSourceCharacters, DEFAULT_MAX_PAPERCLIP_ISSUE_SOURCE_CHARS),
@@ -715,7 +715,7 @@ function estimateSourceCostCents(characters: number, costCentsPerThousandSourceC
 }
 
 async function assertSourceWithinConfiguredLimit(ctx: PluginContext, companyId: string, contents: string) {
-  const config = await ctx.config.get(companyId);
+  const config = await ctx.config.get();
   const maxSourceBytes = normalizeMaxSourceBytes(config.maxSourceBytes);
   const sourceBytes = byteLength(contents);
   if (sourceBytes > maxSourceBytes) {
@@ -2063,7 +2063,7 @@ function mergeLocalPageRows(pages: WikiPageRow[], documents: LocalMarkdownDocume
     byPath.set(entry.path, {
       path: entry.path,
       title: document.title,
-      pageType: document.pageType,
+      pageType: frontmatterString(document.frontmatter.type) ?? indexed?.pageType ?? document.pageType,
       backlinkCount: indexed?.backlinkCount ?? 0,
       sourceCount: indexed?.sourceCount ?? 0,
       contentHash: contentHash(document.contents),
@@ -3645,7 +3645,7 @@ async function autoApplyEnabled(ctx: PluginContext, companyId: string, requested
   if (getDistillationAutoApplyRestriction().autoApplyRestriction) {
     return false;
   }
-  const config = await ctx.config.get(companyId);
+  const config = await ctx.config.get();
   const configured = (config as { autoApplyIngestPatches?: unknown }).autoApplyIngestPatches !== false;
   return configured && requested !== false;
 }

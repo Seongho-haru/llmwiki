@@ -1566,11 +1566,7 @@ Duplicate headings receive stable suffixes.
       ["10_Sources/live-source.md", "# Live Source\n"],
     ]);
     const now = new Date().toISOString();
-    harness.ctx.localFolders.readText = async (_companyId, _folderKey, relativePath) => {
-      const contents = files.get(relativePath);
-      if (contents == null) throw new Error(`missing ${relativePath}`);
-      return contents;
-    };
+    mockLocalVaultFiles(harness, files, now);
     harness.ctx.db.query = async <T = Record<string, unknown>>(sql: string, params?: unknown[]) => {
       harness.dbQueries.push({ sql, params });
       if (sql.includes("wiki_pages")) {

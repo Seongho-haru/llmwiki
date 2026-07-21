@@ -2464,6 +2464,7 @@ export function WikiRouteSidebar({ context }: PluginRouteSidebarProps) {
   );
   const storageKey = useMemo(() => routeSidebarExpandedStorageKey(context.companyId), [context.companyId]);
   const [expandedRaw, setExpandedRaw] = useState<Set<string>>(() => readRouteSidebarExpandedPaths(storageKey));
+  const expandedStorageKeyRef = useRef(storageKey);
   const [selectedTreePath, setSelectedTreePath] = useState<string | null>(null);
   const [spaceCollapse, setSpaceCollapse] = useState<Set<string>>(new Set());
   const [createOpen, setCreateOpen] = useState(false);
@@ -2477,6 +2478,8 @@ export function WikiRouteSidebar({ context }: PluginRouteSidebarProps) {
   }, [activeSection, state]);
 
   useEffect(() => {
+    if (expandedStorageKeyRef.current === storageKey) return;
+    expandedStorageKeyRef.current = storageKey;
     setExpandedRaw(readRouteSidebarExpandedPaths(storageKey));
   }, [storageKey]);
 
