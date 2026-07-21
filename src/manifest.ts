@@ -81,7 +81,7 @@ Target space: default (slug: default). Paperclip-derived indexing currently writ
 const manifest: PaperclipPluginManifestV1 = {
   id: PLUGIN_ID,
   apiVersion: 1,
-  version: "0.1.0",
+  version: "0.1.3-rc.0",
   displayName: "LLM Wiki",
   description: "Native LLM Wiki v2 Obsidian vault integration for source capture, lifecycle-aware knowledge maintenance, query, lint, and MOC workflows.",
   author: "Paperclip",
@@ -461,7 +461,25 @@ const manifest: PaperclipPluginManifestV1 = {
         properties: {
           companyId: { type: "string" },
           wikiId: { type: "string" },
-          spaceSlug: { type: "string" }
+          spaceSlug: { type: "string" },
+          page: {
+            type: "number",
+            description: "1-based page number. Missing or invalid values normalize to 1."
+          },
+          perPage: {
+            type: "number",
+            description: "Page size. Defaults to 200 and is capped at 500."
+          },
+          pageType: { type: "string" },
+          includeRaw: {
+            type: "boolean",
+            description: "Include compatibility source rows alongside the page result."
+          },
+          limit: {
+            type: "number",
+            description: "Deprecated page-size input retained for compatibility. Ignored when perPage is provided.",
+            deprecated: true
+          }
         },
         required: ["companyId", "wikiId"]
       }

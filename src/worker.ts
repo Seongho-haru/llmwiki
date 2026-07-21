@@ -832,6 +832,8 @@ const plugin = definePlugin({
         spaceSlug: stringField(params.spaceSlug),
         pageType: stringField(params.pageType),
         includeRaw: params.includeRaw === true || params.includeRaw === "true",
+        page: typeof params.page === "number" ? params.page : null,
+        perPage: typeof params.perPage === "number" ? params.perPage : null,
         limit: typeof params.limit === "number" ? params.limit : null,
       });
     });

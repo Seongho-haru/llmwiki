@@ -20,6 +20,12 @@ import {
   QUERY_PROMPT,
   REQUIRED_WIKI_FILES,
 } from "../templates.js";
+import {
+  buildWikiLinkIndex,
+  listWikiLinkIndexBacklinks,
+  type WikiLinkDocument,
+  type WikiLinkIndex,
+} from "./link-index.js";
 
 export const DEFAULT_WIKI_ID = "default";
 export const DEFAULT_SPACE_SLUG = "default";
@@ -665,7 +671,7 @@ async function resolvePaperclipDistillationLimits(
 ): Promise<PaperclipDistillationLimits> {
   assertRequestedCharacterLimit("maxCharacters", input.maxCharacters, DEFAULT_MAX_PAPERCLIP_CURSOR_WINDOW_CHARS);
   assertRequestedCharacterLimit("maxCharactersPerSource", input.maxCharactersPerSource, DEFAULT_MAX_PAPERCLIP_ISSUE_SOURCE_CHARS);
-  const config = await ctx.config.get(input.companyId) as Record<string, unknown>;
+  const config = await ctx.config.get() as Record<string, unknown>;
   const maxCharactersPerSource = Math.min(
     normalizeBundleLimit(input.maxCharactersPerSource, DEFAULT_MAX_PAPERCLIP_ISSUE_SOURCE_CHARS),
     normalizeBundleLimit(config.maxPaperclipIssueSourceCharacters, DEFAULT_MAX_PAPERCLIP_ISSUE_SOURCE_CHARS),
@@ -709,7 +715,7 @@ function estimateSourceCostCents(characters: number, costCentsPerThousandSourceC
 }
 
 async function assertSourceWithinConfiguredLimit(ctx: PluginContext, companyId: string, contents: string) {
-  const config = await ctx.config.get(companyId);
+  const config = await ctx.config.get();
   const maxSourceBytes = normalizeMaxSourceBytes(config.maxSourceBytes);
   const sourceBytes = byteLength(contents);
   if (sourceBytes > maxSourceBytes) {
@@ -1811,24 +1817,6 @@ async function readCurrentWithHash(
   }
 }
 
-async function filterReadableRows<T>(
-  ctx: PluginContext,
-  companyId: string,
-  space: Pick<WikiSpace, "pathPrefix">,
-  rows: T[],
-  pathForRow: (row: T) => string,
-): Promise<T[]> {
-  const checks: Array<T | null> = await Promise.all(rows.map(async (row): Promise<T | null> => {
-    try {
-      await ctx.localFolders.readText(companyId, WIKI_ROOT_FOLDER_KEY, spaceRelativePath(space, pathForRow(row)));
-      return row;
-    } catch {
-      return null;
-    }
-  }));
-  return checks.filter((row): row is T => row != null);
-}
-
 function isExcludedContentPath(path: string): boolean {
   const segments = path.split("/");
   const filename = segments.at(-1) ?? "";
@@ -1895,13 +1883,6 @@ type LocalMarkdownDocument = {
   aliases: string[];
 };
 
-type WikiLinkDocument = {
-  path: string;
-  title: string;
-  aliases: string[];
-  links: string[];
-};
-
 async function hydrateLocalMarkdownDocuments(
   ctx: PluginContext,
   input: { companyId: string; space: Pick<WikiSpace, "pathPrefix">; entries: PluginLocalFolderEntry[] },
@@ -1937,52 +1918,156 @@ async function hydrateLocalMarkdownDocuments(
   return documents;
 }
 
-function linkLookupKey(value: string): string | null {
-  return normalizeLinkTarget(value)?.toLocaleLowerCase() ?? null;
+type LocalWikiSnapshot = {
+  fingerprint: string;
+  entries: PluginLocalFolderEntry[];
+  pageEntryPaths: ReadonlySet<string>;
+  pageDocuments: LocalMarkdownDocument[];
+  linkIndex: WikiLinkIndex;
+};
+
+type SnapshotStoreEntry = {
+  fingerprint: string;
+  snapshot?: LocalWikiSnapshot;
+  inFlight?: Promise<LocalWikiSnapshot>;
+};
+
+type SnapshotStore = Map<string, SnapshotStoreEntry>;
+
+type LocalWikiSnapshotScope = {
+  companyId: string;
+  wikiId: string;
+  space: Pick<WikiSpace, "id" | "pathPrefix">;
+};
+
+const MAX_SNAPSHOT_STORE_ENTRIES = 16;
+const SNAPSHOT_STORES = new WeakMap<PluginContext, SnapshotStore>();
+
+function lifecycleInventoryFingerprint(entries: readonly PluginLocalFolderEntry[]): string {
+  return contentHash(entries.map((entry) => JSON.stringify([
+    entry.path,
+    entry.kind,
+    entry.size ?? null,
+    entry.modifiedAt ?? null,
+  ])).join("\n"));
 }
 
-function resolveWikiLinkTarget(target: string, documents: WikiLinkDocument[]): string | null {
-  const key = linkLookupKey(target);
-  if (!key) return null;
-  const exactPaths = documents.filter((document) => linkLookupKey(document.path) === key);
-  if (exactPaths.length === 1) return exactPaths[0]?.path ?? null;
+function snapshotStoreFor(ctx: PluginContext): SnapshotStore {
+  const existing = SNAPSHOT_STORES.get(ctx);
+  if (existing) return existing;
+  const created: SnapshotStore = new Map();
+  SNAPSHOT_STORES.set(ctx, created);
+  return created;
+}
 
-  const matches = new Set<string>();
-  for (const document of documents) {
-    const basename = document.path.split("/").pop()?.replace(/\.md$/i, "") ?? document.path;
-    const candidates = [basename, document.title, ...document.aliases];
-    if (candidates.some((candidate) => linkLookupKey(candidate) === key)) matches.add(document.path);
+function localWikiSnapshotKey(input: LocalWikiSnapshotScope): string {
+  return [
+    input.companyId,
+    input.wikiId,
+    input.space.id,
+    input.space.pathPrefix ?? "",
+  ].join("\u0000");
+}
+
+export function invalidateLocalWikiSnapshot(ctx: PluginContext, input: LocalWikiSnapshotScope): void {
+  SNAPSHOT_STORES.get(ctx)?.delete(localWikiSnapshotKey(input));
+}
+
+function touchSnapshotStoreEntry(store: SnapshotStore, key: string, entry: SnapshotStoreEntry): void {
+  store.delete(key);
+  store.set(key, entry);
+}
+
+function trimSnapshotStore(store: SnapshotStore): void {
+  while (store.size > MAX_SNAPSHOT_STORE_ENTRIES) {
+    const oldestKey = store.keys().next().value as string | undefined;
+    if (oldestKey == null) return;
+    store.delete(oldestKey);
   }
-  return matches.size === 1 ? [...matches][0] ?? null : null;
 }
 
-function resolveWikiBacklinks(targetPath: string, documents: WikiLinkDocument[]): WikiLinkDocument[] {
-  return documents
-    .filter((document) => document.path !== targetPath && document.links.some((link) => resolveWikiLinkTarget(link, documents) === targetPath))
-    .sort((left, right) => left.path.localeCompare(right.path));
-}
-
-async function localWikiDocuments(
+async function buildLocalWikiSnapshot(
   ctx: PluginContext,
-  input: { companyId: string; space: Pick<WikiSpace, "pathPrefix"> },
-): Promise<LocalMarkdownDocument[]> {
-  const entries = await listLocalLifecycleFiles(ctx, input);
-  return hydrateLocalMarkdownDocuments(ctx, { ...input, entries });
+  input: {
+    companyId: string;
+    space: Pick<WikiSpace, "pathPrefix">;
+    entries: PluginLocalFolderEntry[];
+    fingerprint: string;
+  },
+): Promise<LocalWikiSnapshot> {
+  const pageEntries = input.entries.filter((entry) =>
+    !entry.path.startsWith(`${WIKI_SOURCE_ROOT}/`) && entry.path.toLowerCase().endsWith(".md"));
+  const pageDocuments = await hydrateLocalMarkdownDocuments(ctx, {
+    companyId: input.companyId,
+    space: input.space,
+    entries: pageEntries,
+  });
+  const linkDocuments = pageDocuments.map((document): WikiLinkDocument => ({
+    path: document.entry.path,
+    title: document.title,
+    aliases: document.aliases,
+    links: document.links,
+  }));
+  return {
+    fingerprint: input.fingerprint,
+    entries: input.entries,
+    pageEntryPaths: new Set(pageEntries.map((entry) => entry.path)),
+    pageDocuments,
+    linkIndex: buildWikiLinkIndex(linkDocuments),
+  };
+}
+
+async function localWikiSnapshot(
+  ctx: PluginContext,
+  input: LocalWikiSnapshotScope,
+): Promise<LocalWikiSnapshot> {
+  const listedEntries = await listLocalLifecycleFiles(ctx, input);
+  const entries = [...new Map(listedEntries.map((entry) => [entry.path, entry])).values()]
+    .sort((left, right) => left.path.localeCompare(right.path));
+  const fingerprint = lifecycleInventoryFingerprint(entries);
+  const key = localWikiSnapshotKey(input);
+  const store = snapshotStoreFor(ctx);
+  const existing = store.get(key);
+  if (existing?.fingerprint === fingerprint) {
+    touchSnapshotStoreEntry(store, key, existing);
+    if (existing.snapshot) return existing.snapshot;
+    if (existing.inFlight) return existing.inFlight;
+  }
+
+  const entry: SnapshotStoreEntry = { fingerprint };
+  const inFlight = buildLocalWikiSnapshot(ctx, { ...input, entries, fingerprint })
+    .then((snapshot) => {
+      if (store.get(key) === entry) {
+        entry.snapshot = snapshot;
+        delete entry.inFlight;
+        touchSnapshotStoreEntry(store, key, entry);
+      }
+      return snapshot;
+    })
+    .catch((error: unknown) => {
+      if (store.get(key) === entry) store.delete(key);
+      throw error;
+    });
+  entry.inFlight = inFlight;
+  store.set(key, entry);
+  trimSnapshotStore(store);
+  return inFlight;
 }
 
 function mergeLocalPageRows(pages: WikiPageRow[], documents: LocalMarkdownDocument[]): WikiPageRow[] {
   const byPath = new Map(pages.map((page) => [page.path, page]));
   for (const document of documents) {
     const entry = document.entry;
-    if (entry.path.startsWith(`${WIKI_SOURCE_ROOT}/`) || byPath.has(entry.path)) continue;
+    if (entry.path.startsWith(`${WIKI_SOURCE_ROOT}/`)) continue;
+    const indexed = byPath.get(entry.path);
     byPath.set(entry.path, {
       path: entry.path,
       title: document.title,
-      pageType: document.pageType,
-      backlinkCount: 0,
-      sourceCount: 0,
+      pageType: frontmatterString(document.frontmatter.type) ?? indexed?.pageType ?? document.pageType,
+      backlinkCount: indexed?.backlinkCount ?? 0,
+      sourceCount: indexed?.sourceCount ?? 0,
       contentHash: contentHash(document.contents),
-      updatedAt: entry.modifiedAt ?? new Date(0).toISOString(),
+      updatedAt: indexed?.updatedAt ?? entry.modifiedAt ?? new Date(0).toISOString(),
     });
   }
   return [...byPath.values()].sort((a, b) => a.path.localeCompare(b.path));
@@ -2099,6 +2184,7 @@ export async function writeWikiPage(ctx: PluginContext, input: WritePageInput) {
   const current = await readCurrentWithHash(ctx, input.companyId, path, space);
   assertExpectedHash(input.expectedHash, current.hash, path);
   await ctx.localFolders.writeTextAtomic(input.companyId, WIKI_ROOT_FOLDER_KEY, spaceRelativePath(space, path), input.contents);
+  invalidateLocalWikiSnapshot(ctx, { companyId: input.companyId, wikiId, space });
   const metadata = await upsertPageMetadata(ctx, {
     companyId: input.companyId,
     wikiId,
@@ -2128,6 +2214,7 @@ export async function captureWikiSource(ctx: PluginContext, input: CaptureSource
   }
   if (!current.hash) {
     await ctx.localFolders.writeTextAtomic(input.companyId, WIKI_ROOT_FOLDER_KEY, spaceRelativePath(space, rawPath), input.contents);
+    invalidateLocalWikiSnapshot(ctx, { companyId: input.companyId, wikiId, space });
   }
   await upsertWikiInstance(ctx, { companyId: input.companyId, wikiId });
   const sourceId = randomUUID();
@@ -3558,7 +3645,7 @@ async function autoApplyEnabled(ctx: PluginContext, companyId: string, requested
   if (getDistillationAutoApplyRestriction().autoApplyRestriction) {
     return false;
   }
-  const config = await ctx.config.get(companyId);
+  const config = await ctx.config.get();
   const configured = (config as { autoApplyIngestPatches?: unknown }).autoApplyIngestPatches !== false;
   return configured && requested !== false;
 }
@@ -4431,13 +4518,11 @@ export async function registerWikiTools(ctx: PluginContext) {
     const wikiId = normalizeWikiId(input.wikiId);
     const space = await resolveSpace(ctx, { companyId, wikiId, spaceSlug: input.spaceSlug as string | null | undefined });
     const path = assertMarkdownContentPath(requireString(input.path, "path"));
-    const documents = (await localWikiDocuments(ctx, { companyId, space })).map((document): WikiLinkDocument => ({
-      path: document.entry.path,
-      title: document.title,
-      aliases: document.aliases,
-      links: document.links,
+    const snapshot = await localWikiSnapshot(ctx, { companyId, wikiId, space });
+    const rows = listWikiLinkIndexBacklinks(snapshot.linkIndex, path).map((backlinkPath) => ({
+      path: backlinkPath,
+      title: snapshot.linkIndex.documentsByPath.get(backlinkPath)?.title ?? null,
     }));
-    const rows = resolveWikiBacklinks(path, documents).map((document) => ({ path: document.path, title: document.title }));
     return {
       content: rows.length ? rows.map((row) => `${row.path}${row.title ? ` - ${row.title}` : ""}`).join("\n") : "No backlinks indexed.",
       data: { companyId, wikiId, spaceSlug: space.slug, path, backlinks: rows },
@@ -4453,11 +4538,20 @@ export async function registerWikiTools(ctx: PluginContext) {
     const companyId = requireString(input.companyId, "companyId");
     const wikiId = normalizeWikiId(input.wikiId);
     const spaceSlug = stringField(input.spaceSlug);
-    const listed = await listPages(ctx, { companyId, wikiId, spaceSlug, pageType: stringField(input.pageType), limit: normalizeLimit(input.limit, 200, 500) });
+    const listed = await listPages(ctx, {
+      companyId,
+      wikiId,
+      spaceSlug,
+      pageType: stringField(input.pageType),
+      includeRaw: input.includeRaw === true || input.includeRaw === "true",
+      page: typeof input.page === "number" ? input.page : null,
+      perPage: typeof input.perPage === "number" ? input.perPage : null,
+      limit: typeof input.limit === "number" ? input.limit : null,
+    });
     const rows = listed.pages;
     return {
       content: rows.length ? rows.map((row) => `${row.path}${row.title ? ` - ${row.title}` : ""}`).join("\n") : "No pages indexed yet.",
-      data: { companyId, wikiId, spaceSlug: spaceSlug ?? DEFAULT_SPACE_SLUG, pages: rows },
+      data: { companyId, wikiId, spaceSlug: spaceSlug ?? DEFAULT_SPACE_SLUG, ...listed },
     };
   });
 }
@@ -4492,6 +4586,32 @@ export type WikiSourceRow = {
   createdAt: string;
 };
 
+export type WikiPageListInput = {
+  companyId: string;
+  wikiId?: string | null;
+  spaceSlug?: string | null;
+  pageType?: string | null;
+  includeRaw?: boolean;
+  page?: number | null;
+  perPage?: number | null;
+  limit?: number | null;
+};
+
+export type WikiPagePagination = {
+  page: number;
+  perPage: number;
+  totalItems: number;
+  totalPages: number;
+  hasPreviousPage: boolean;
+  hasNextPage: boolean;
+};
+
+export type WikiPageListResult = {
+  pages: WikiPageRow[];
+  sources: WikiSourceRow[];
+  pagination: WikiPagePagination;
+};
+
 const LOCAL_BROWSE_FILE_LIMIT = 5000;
 
 export type WikiOperationRow = {
@@ -4512,26 +4632,14 @@ export type WikiOperationRow = {
   updatedAt: string;
 };
 
-export async function listPages(ctx: PluginContext, input: {
-  companyId: string;
-  wikiId?: string | null;
-  spaceSlug?: string | null;
-  pageType?: string | null;
-  includeRaw?: boolean;
-  limit?: number | null;
-}): Promise<{ pages: WikiPageRow[]; sources: WikiSourceRow[] }> {
+export async function listPages(ctx: PluginContext, input: WikiPageListInput): Promise<WikiPageListResult> {
   const wikiId = normalizeWikiId(input.wikiId);
   const space = await resolveSpace(ctx, { companyId: input.companyId, wikiId, spaceSlug: input.spaceSlug });
-  const limit = normalizeLimit(input.limit, 500, LOCAL_BROWSE_FILE_LIMIT);
-  const params: unknown[] = [input.companyId, wikiId, space.id];
-  let pageFilter = "";
-  if (input.pageType) {
-    params.push(input.pageType);
-    pageFilter = ` AND page_type = $${params.length}`;
-  }
-  params.push(limit);
-  const limitIndex = params.length;
-  const pageRows = await ctx.db.query<{
+  const page = normalizeLimit(input.page, 1, Number.MAX_SAFE_INTEGER);
+  const perPage = input.perPage == null
+    ? normalizeLimit(input.limit, 200, 500)
+    : normalizeLimit(input.perPage, 200, 500);
+  const [pageRows, snapshot] = await Promise.all([ctx.db.query<{
     path: string;
     title: string | null;
     page_type: string | null;
@@ -4542,13 +4650,13 @@ export async function listPages(ctx: PluginContext, input: {
   }>(
     `SELECT path, title, page_type, backlinks, source_refs, content_hash, updated_at::text AS updated_at
        FROM ${tableName(ctx.db.namespace, "wiki_pages")}
-      WHERE company_id = $1 AND wiki_id = $2 AND space_id = $3${pageFilter}
-      ORDER BY path
-      LIMIT $${limitIndex}`,
-    params,
-  );
-  const readablePageRows = await filterReadableRows(ctx, input.companyId, space, pageRows, (row) => row.path);
-  const pages: WikiPageRow[] = readablePageRows.map((row) => ({
+      WHERE company_id = $1 AND wiki_id = $2 AND space_id = $3
+      ORDER BY path`,
+    [input.companyId, wikiId, space.id],
+  ), localWikiSnapshot(ctx, { companyId: input.companyId, wikiId, space })]);
+  const pages: WikiPageRow[] = pageRows
+    .filter((row) => snapshot.pageEntryPaths.has(row.path))
+    .map((row) => ({
     path: row.path,
     title: row.title,
     pageType: row.page_type,
@@ -4557,38 +4665,75 @@ export async function listPages(ctx: PluginContext, input: {
     contentHash: row.content_hash,
     updatedAt: row.updated_at,
   }));
-  const localFiles = await listLocalLifecycleFiles(ctx, {
-    companyId: input.companyId,
-    space,
-    roots: input.includeRaw ? WIKI_LIFECYCLE_ROOTS : WIKI_PAGE_ROOTS,
-  });
-  const localPageDocuments = await hydrateLocalMarkdownDocuments(ctx, {
-    companyId: input.companyId,
-    space,
-    entries: localFiles.filter((entry) => !entry.path.startsWith(`${WIKI_SOURCE_ROOT}/`)),
-  });
-  const linkDocuments = localPageDocuments.map((document): WikiLinkDocument => ({
-    path: document.entry.path,
-    title: document.title,
-    aliases: document.aliases,
-    links: document.links,
-  }));
-  const pagesWithLocalFiles = mergeLocalPageRows(pages, localPageDocuments)
+  const mergedPages = mergeLocalPageRows(pages, snapshot.pageDocuments)
     .map((page) => ({
       ...page,
-      backlinkCount: linkDocuments.some((document) => document.path === page.path)
-        ? resolveWikiBacklinks(page.path, linkDocuments).length
-        : page.backlinkCount,
+      backlinkCount: snapshot.linkIndex.backlinksByTargetPath.get(page.path)?.size ?? 0,
     }))
-    .filter((page) => !input.pageType || page.pageType === input.pageType)
-    .slice(0, limit);
+    .filter((candidate) => !input.pageType || candidate.pageType === input.pageType)
+    .sort((left, right) => left.path.localeCompare(right.path));
+  const totalItems = mergedPages.length;
+  const totalPages = Math.ceil(totalItems / perPage);
+  const start = page > Math.ceil(Number.MAX_SAFE_INTEGER / perPage)
+    ? Number.MAX_SAFE_INTEGER
+    : (page - 1) * perPage;
+  const pageRowsSlice = mergedPages.slice(start, start + perPage);
 
   let sources: WikiSourceRow[] = [];
   if (input.includeRaw) {
-    sources = (await listSources(ctx, { companyId: input.companyId, wikiId, spaceSlug: space.slug, limit, onlyReadable: true })).sources;
-    sources = mergeLocalSourceRows(sources, localFiles).slice(0, limit);
+    sources = (await listSourcesFromInventory(ctx, {
+      companyId: input.companyId,
+      wikiId,
+      space,
+      entries: snapshot.entries,
+      limit: perPage,
+      onlyReadable: true,
+    })).sources;
   }
-  return { pages: pagesWithLocalFiles, sources };
+  return {
+    pages: pageRowsSlice,
+    sources,
+    pagination: {
+      page,
+      perPage,
+      totalItems,
+      totalPages,
+      hasPreviousPage: page > 1,
+      hasNextPage: page < totalPages,
+    },
+  };
+}
+
+async function listSourcesFromInventory(ctx: PluginContext, input: {
+  companyId: string;
+  wikiId: string;
+  space: Pick<WikiSpace, "id" | "pathPrefix">;
+  entries: PluginLocalFolderEntry[];
+  limit: number;
+  onlyReadable: boolean;
+}): Promise<{ sources: WikiSourceRow[] }> {
+  const rows = await ctx.db.query<{ raw_path: string; title: string | null; source_type: string; url: string | null; status: string; created_at: string }>(
+    `SELECT raw_path, title, source_type, url, status, created_at::text AS created_at
+       FROM ${tableName(ctx.db.namespace, "wiki_sources")}
+      WHERE company_id = $1 AND wiki_id = $2 AND space_id = $3
+      ORDER BY created_at DESC
+      LIMIT $4`,
+    [input.companyId, input.wikiId, input.space.id, input.limit],
+  );
+  const localSources = input.entries.filter((entry) => entry.path.startsWith(`${WIKI_SOURCE_ROOT}/`));
+  const readableSourcePaths = new Set(localSources.map((entry) => entry.path));
+  const sourceRows = input.onlyReadable
+    ? rows.filter((row) => readableSourcePaths.has(row.raw_path))
+    : rows;
+  const indexedSources = sourceRows.map((row) => ({
+    rawPath: row.raw_path,
+    title: row.title,
+    sourceType: row.source_type,
+    url: row.url,
+    status: row.status,
+    createdAt: row.created_at,
+  }));
+  return { sources: mergeLocalSourceRows(indexedSources, localSources).slice(0, input.limit) };
 }
 
 export async function listSources(ctx: PluginContext, input: {
@@ -4601,27 +4746,15 @@ export async function listSources(ctx: PluginContext, input: {
   const wikiId = normalizeWikiId(input.wikiId);
   const space = await resolveSpace(ctx, { companyId: input.companyId, wikiId, spaceSlug: input.spaceSlug });
   const limit = normalizeLimit(input.limit, 500, LOCAL_BROWSE_FILE_LIMIT);
-  const rows = await ctx.db.query<{ raw_path: string; title: string | null; source_type: string; url: string | null; status: string; created_at: string }>(
-    `SELECT raw_path, title, source_type, url, status, created_at::text AS created_at
-       FROM ${tableName(ctx.db.namespace, "wiki_sources")}
-      WHERE company_id = $1 AND wiki_id = $2 AND space_id = $4
-      ORDER BY created_at DESC
-      LIMIT $3`,
-    [input.companyId, wikiId, limit, space.id],
-  );
-  const sourceRows = input.onlyReadable
-    ? await filterReadableRows(ctx, input.companyId, space, rows, (row) => row.raw_path)
-    : rows;
-  const indexedSources = sourceRows.map((row) => ({
-      rawPath: row.raw_path,
-      title: row.title,
-      sourceType: row.source_type,
-      url: row.url,
-      status: row.status,
-      createdAt: row.created_at,
-    }));
   const localSources = await listLocalFiles(ctx, { companyId: input.companyId, space, relativePath: WIKI_SOURCE_ROOT });
-  return { sources: mergeLocalSourceRows(indexedSources, localSources).slice(0, limit) };
+  return listSourcesFromInventory(ctx, {
+    companyId: input.companyId,
+    wikiId,
+    space,
+    entries: localSources,
+    limit,
+    onlyReadable: input.onlyReadable === true,
+  });
 }
 
 export async function readWikiPage(ctx: PluginContext, input: { companyId: string; wikiId?: string | null; spaceSlug?: string | null; path: string }) {
