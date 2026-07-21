@@ -72,14 +72,14 @@ Worktree: `issue1-read-link-index`
 
 File ownership: `src/wiki/link-index.ts`, `tests/wiki-link-index.spec.ts`
 
-- [ ] R1.1 Define the internal link-document and index types.
-- [ ] R1.2 Register exact normalized paths in one pass.
-- [ ] R1.3 Register basename, title, and alias candidates; mark cross-path duplicates ambiguous.
-- [ ] R1.4 Resolve exact paths before unique loose candidates.
-- [ ] R1.5 Build `backlinksByTargetPath` in one outgoing-link pass.
-- [ ] R1.6 Ignore unresolved, ambiguous, duplicate, and self links.
-- [ ] R1.7 Preserve `.md`, leading slash, Unicode NFC, heading, block, alias, and display-text normalization.
-- [ ] R1.8 Add focused deterministic tests, including operation-count assertions that prevent per-link document scans.
+- [x] R1.1 Define the internal link-document and index types.
+- [x] R1.2 Register exact normalized paths in one pass.
+- [x] R1.3 Register basename, title, and alias candidates; mark cross-path duplicates ambiguous.
+- [x] R1.4 Resolve exact paths before unique loose candidates.
+- [x] R1.5 Build `backlinksByTargetPath` in one outgoing-link pass.
+- [x] R1.6 Ignore unresolved, ambiguous, duplicate, and self links.
+- [x] R1.7 Preserve `.md`, leading slash, Unicode NFC, heading, block, alias, and display-text normalization.
+- [x] R1.8 Add focused deterministic tests, including operation-count assertions that prevent per-link document scans.
 
 Acceptance: construction is `O(P + A + E)` and backlink materialization sorts only the requested target's sources.
 
@@ -89,11 +89,11 @@ Worktree: `issue1-read-api`
 
 File ownership: `src/worker.ts`, `src/manifest.ts`, focused API/schema tests only
 
-- [ ] R2.1 Accept `page`, `perPage`, `pageType`, and deprecated `limit` in the `pages` data handler.
-- [ ] R2.2 Forward the same fields through `wiki_list_pages`.
-- [ ] R2.3 Add the fields to the manifest tool parameter schema.
-- [ ] R2.4 Return `pagination` in structured tool/data results without changing the human-readable path/title output.
-- [ ] R2.5 Add contract tests for defaulting, forwarding, and the `perPage`-over-`limit` rule.
+- [x] R2.1 Accept `page`, `perPage`, `pageType`, and deprecated `limit` in the `pages` data handler.
+- [x] R2.2 Forward the same fields through `wiki_list_pages`.
+- [x] R2.3 Add the fields to the manifest tool parameter schema.
+- [x] R2.4 Return `pagination` in structured tool/data results without changing the human-readable path/title output.
+- [x] R2.5 Add contract tests for defaulting, forwarding, and the `perPage`-over-`limit` rule.
 
 Acceptance: every public list-pages entry point uses the same flat input fields and result metadata.
 
@@ -103,12 +103,12 @@ Worktree: `issue1-read-ui`
 
 File ownership: `src/ui/app.tsx`, `tests/wiki-route-sidebar-ui.spec.ts`
 
-- [ ] R3.1 Add `page` and `perPage` to the local `PagesData`/`usePages` contract.
-- [ ] R3.2 Consume returned pagination metadata.
-- [ ] R3.3 Fetch raw sources through the existing source endpoint.
-- [ ] R3.4 Remove inactive-space automatic page/content warmup.
-- [ ] R3.5 Add an explicit next-page/load-more path.
-- [ ] R3.6 Assert inactive spaces do not request pages on mount and page advancement uses returned metadata.
+- [x] R3.1 Add `page` and `perPage` to the local `PagesData`/`usePages` contract.
+- [x] R3.2 Consume returned pagination metadata.
+- [x] R3.3 Fetch raw sources through the existing source endpoint.
+- [x] R3.4 Remove inactive-space automatic page/content warmup.
+- [x] R3.5 Add an explicit next-page/load-more path.
+- [x] R3.6 Assert inactive spaces do not request pages on mount and page advancement uses returned metadata.
 
 Acceptance: inactive spaces do not trigger page reads and first-party consumers do not request all pages automatically.
 
@@ -120,16 +120,16 @@ Dependencies: R1, R2, and R3 contracts are fixed; R1 implementation is integrate
 
 File ownership: `src/wiki/core.ts`, `tests/wiki-pages-performance.spec.ts`
 
-- [ ] R4.1 Export the named list input/result/pagination types.
-- [ ] R4.2 Inventory lifecycle files before hydration and fingerprint sorted `{ path, kind, size, modifiedAt }` metadata.
-- [ ] R4.3 Intersect DB rows with inventory presence instead of probing each row with `readText`.
-- [ ] R4.4 Hydrate each non-source Markdown file at most once per cold snapshot.
-- [ ] R4.5 Build the R1 index once and replace repeated `resolveWikiLinkTarget`/backlink array scans.
-- [ ] R4.6 Store snapshots in `WeakMap<PluginContext, SnapshotStore>` with bounded entries and a shared `inFlight` promise.
-- [ ] R4.7 Reuse unchanged warm snapshots after a metadata-only fingerprint check.
-- [ ] R4.8 Merge, deduplicate, sort, filter, total, and slice pages according to the fixed contract.
-- [ ] R4.9 Reuse the same index for `wiki_list_backlinks` while preserving deterministic output ordering.
-- [ ] R4.10 Add synthetic tests for more than 1000 pages, one-read-per-file cold builds, shared concurrent builds, warm reuse, stale DB rows, ambiguous targets, and exact pagination metadata.
+- [x] R4.1 Export the named list input/result/pagination types.
+- [x] R4.2 Inventory lifecycle files before hydration and fingerprint sorted `{ path, kind, size, modifiedAt }` metadata.
+- [x] R4.3 Intersect DB rows with inventory presence instead of probing each row with `readText`.
+- [x] R4.4 Hydrate each non-source Markdown file at most once per cold snapshot.
+- [x] R4.5 Build the R1 index once and replace repeated `resolveWikiLinkTarget`/backlink array scans.
+- [x] R4.6 Store snapshots in `WeakMap<PluginContext, SnapshotStore>` with bounded entries and a shared `inFlight` promise.
+- [x] R4.7 Reuse unchanged warm snapshots after a metadata-only fingerprint check.
+- [x] R4.8 Merge, deduplicate, sort, filter, total, and slice pages according to the fixed contract.
+- [x] R4.9 Reuse the same index for `wiki_list_backlinks` while preserving deterministic output ordering.
+- [x] R4.10 Add synthetic tests for more than 1000 pages, one-read-per-file cold builds, shared concurrent builds, warm reuse, stale DB rows, ambiguous targets, and exact pagination metadata.
 
 Acceptance: no per-page or per-link full document scan remains; two simultaneous reads hydrate `P`, not `2P`, documents.
 
@@ -141,12 +141,12 @@ Dependency: R4 is integrated before this worktree is created.
 
 File ownership: `src/wiki/core.ts`, `tests/wiki-cache-invalidation.spec.ts`
 
-- [ ] CU1.1 Expose the narrow internal snapshot invalidation operation needed by write paths.
-- [ ] CU1.2 Invalidate the affected space after a successful filesystem write, before or regardless of later DB-upsert failure.
-- [ ] CU1.3 Cover both create and update behavior through the shared `writeWikiPage` upsert path.
-- [ ] CU1.4 Invalidate source inventory after `captureWikiSource` without adding source documents to page backlink semantics.
-- [ ] CU1.5 Confirm the next read reflects title, type, hash, outgoing links, inbound counts, and newly created paths.
-- [ ] CU1.6 Confirm company/wiki/space cache isolation.
+- [x] CU1.1 Expose the narrow internal snapshot invalidation operation needed by write paths.
+- [x] CU1.2 Invalidate the affected space after a successful filesystem write, before or regardless of later DB-upsert failure.
+- [x] CU1.3 Cover both create and update behavior through the shared `writeWikiPage` upsert path.
+- [x] CU1.4 Invalidate source inventory after `captureWikiSource` without adding source documents to page backlink semantics.
+- [x] CU1.5 Confirm the next read reflects title, type, hash, outgoing links, inbound counts, and newly created paths.
+- [x] CU1.6 Confirm company/wiki/space cache isolation.
 
 Acceptance: a successful write can never leave a warm snapshot serving stale page or backlink data.
 
@@ -154,9 +154,9 @@ Acceptance: a successful write can never leave a warm snapshot serving stale pag
 
 Worktree: folded into `issue1-write-invalidation` because there is no delete command to implement.
 
-- [ ] D1.1 Detect removed and renamed paths through fingerprint comparison.
-- [ ] D1.2 Remove stale DB-only rows without content-probe reads.
-- [ ] D1.3 Add regression coverage for direct vault deletion and rename.
+- [x] D1.1 Detect removed and renamed paths through fingerprint comparison.
+- [x] D1.2 Remove stale DB-only rows without content-probe reads.
+- [x] D1.3 Add regression coverage for direct vault deletion and rename.
 
 Acceptance: the first read after fingerprint refresh no longer returns the old path or backlinks.
 
@@ -179,12 +179,12 @@ R1, R2, and R3 run in parallel. R4 starts from an issue branch containing R1. CU
 
 ## Integration Rules
 
-- [ ] One source-code owner and one disjoint test owner per feature worktree.
-- [ ] The Sol owner integrates the Spark subworker's changes and creates one feature commit.
-- [ ] Feature commits are applied to the issue worktree in DAG order.
-- [ ] `src/wiki/core.ts` is never edited concurrently across R4 and CU1/D1.
-- [ ] `tests/plugin.spec.ts` is reserved for the final serial integration pass to avoid monolithic-spec conflicts.
-- [ ] Migrations and bundler configuration remain untouched.
+- [x] One source-code owner and one disjoint test owner per feature worktree.
+- [x] The Sol owner integrates the Spark subworker's changes and creates one feature commit.
+- [x] Feature commits are applied to the issue worktree in DAG order.
+- [x] `src/wiki/core.ts` is never edited concurrently across R4 and CU1/D1.
+- [x] `tests/plugin.spec.ts` is reserved for the final serial integration pass to avoid monolithic-spec conflicts.
+- [x] Migrations and bundler configuration remain untouched.
 
 ## Final Acceptance Matrix
 
