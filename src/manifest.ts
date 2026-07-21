@@ -461,7 +461,21 @@ const manifest: PaperclipPluginManifestV1 = {
         properties: {
           companyId: { type: "string" },
           wikiId: { type: "string" },
-          spaceSlug: { type: "string" }
+          spaceSlug: { type: "string" },
+          page: {
+            type: "number",
+            description: "1-based page number. Missing or invalid values normalize to 1."
+          },
+          perPage: {
+            type: "number",
+            description: "Page size. Defaults to 200 and is capped at 500."
+          },
+          pageType: { type: "string" },
+          limit: {
+            type: "number",
+            description: "Deprecated page-size input retained for compatibility. Ignored when perPage is provided.",
+            deprecated: true
+          }
         },
         required: ["companyId", "wikiId"]
       }
